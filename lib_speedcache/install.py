@@ -16,14 +16,26 @@ from .core import DEEPCACHE, FAMILY_NAMES, UNET_FAMILIES, Session
 _active = None
 
 
-def host():
-    if importlib.util.find_spec("ldm_patched") is not None:
-        return "reforge"
+def _has(name):
     try:
-        if importlib.util.find_spec("backend.nn.wan") is not None:
-            return "neo"
+        return importlib.util.find_spec(name) is not None
     except Exception:
-        pass
+        return False
+
+
+def comfy_backend():
+    """True on reForge with the vendored ComfyUI backend (Gradio 6 era): `comfy.*`
+    replaces `ldm_patched.*` and there is no `backend` package."""
+    return _has("comfy.ldm") and _has("modules_forge") and not _has("backend")
+
+
+def host():
+    # reForge (new): vendored ComfyUI in comfy/, no ldm_patched, no backend.
+    # reForge (old): ldm_patched. Checked before backend, which Forge and Neo have.
+    if comfy_backend() or _has("ldm_patched"):
+        return "reforge"
+    if _has("backend.nn.wan"):
+        return "neo"
     return "forge"
 
 

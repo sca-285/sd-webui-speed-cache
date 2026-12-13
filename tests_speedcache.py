@@ -1,6 +1,6 @@
 """Checks for Speed Cache with each WebUI's real model code (tiny random weights).
 
-    python tests_speedcache.py <path to forge | reforge | neo>
+    python tests_speedcache.py <path to forge | reforge (ldm_patched or comfy) | neo>
 
 No GPU, checkpoint or download needed. For every model the host offers:
 
@@ -26,11 +26,16 @@ os.chdir(HOST)
 for pk in ("modules_forge/packages", "packages_3rdparty"):
     if os.path.isdir(os.path.join(HOST, pk)):
         sys.path.insert(1, os.path.join(HOST, pk))
-sys.argv = [sys.argv[0]] + (["--always-cpu"] if os.path.isdir(os.path.join(HOST, "ldm_patched")) else ["--cpu", "--always-cpu"])
+LDM = os.path.isdir(os.path.join(HOST, "ldm_patched"))                                  # old reForge
+COMFY = not LDM and os.path.isdir(os.path.join(HOST, "comfy", "ldm"))                     # Gradio 6 reForge
+sys.argv = [sys.argv[0]] + (["--always-cpu"] if LDM else [] if COMFY else ["--cpu", "--always-cpu"])
 
-if os.path.isdir(os.path.join(HOST, "ldm_patched")):
+if LDM:
     from ldm_patched.modules import args_parser  # reForge reads its device flags here
     args_parser.args.always_cpu = True
+if COMFY:
+    from comfy.cli_args import args as comfy_args  # parsed with [] unless the WebUI enables parsing
+    comfy_args.cpu = True
 
 from lib_speedcache import install  # noqa: E402
 from lib_speedcache.core import DEEPCACHE, FBCACHE, TEACACHE, Session  # noqa: E402
@@ -118,7 +123,11 @@ def unet_models():
     sdxl = dict(common, channel_mult=(1, 2, 4), transformer_depth=[0, 0, 1, 1, 1, 1],
                 transformer_depth_output=[0, 0, 0, 1, 1, 1, 1, 1, 1], use_linear_in_transformer=True,
                 num_classes="sequential", adm_in_channels=24)
-    if h == "reforge":
+    if h == "reforge" and COMFY:
+        from comfy.ldm.modules.diffusionmodules.openaimodel import UNetModel
+        from comfy import ops
+        mk = lambda c: UNetModel(image_size=32, operations=ops.manual_cast, **c)  # noqa: E731
+    elif h == "reforge":
         from ldm_patched.ldm.modules.diffusionmodules.openaimodel import UNetModel
         from ldm_patched.modules import ops
         mk = lambda c: UNetModel(image_size=32, operations=ops.manual_cast, **c)  # noqa: E731
@@ -206,18 +215,28 @@ def dit_models():
         out.append((fam, init(dm), make))
 
     if h == "reforge":
-        from ldm_patched.ldm.flux.model import Flux
-        from ldm_patched.modules import ops
+        if COMFY:
+            from comfy.ldm.flux.model import Flux
+            from comfy import ops
+            more = dict(txt_ids_dims=[])
+        else:
+            from ldm_patched.ldm.flux.model import Flux
+            from ldm_patched.modules import ops
+            more = {}
         dm = Flux(in_channels=16, out_channels=16, vec_in_dim=8, context_in_dim=12, hidden_size=32, mlp_ratio=2.0,
                   num_heads=2, depth=2, depth_single_blocks=2, axes_dim=[4, 6, 6], theta=10000, patch_size=2,
-                  qkv_bias=True, guidance_embed=True, operations=ops.manual_cast)
+                  qkv_bias=True, guidance_embed=True, operations=ops.manual_cast, **more)
         image_model("flux", dm, (16, 8, 8), (6, 12),
                     extra={"y": lambda b: torch.zeros(b, 8), "guidance": lambda b: torch.full((b,), 3.5)})
         return out
     if h != "neo":
         return out
 
-    from backend.nn import flux, chroma, qwen, wan, lumina, krea, ernie, anima
+    from backend.nn import flux, chroma, qwen, wan, lumina, krea, anima
+    try:
+        from backend.nn import ernie
+    except ImportError:   # removed from newer Neo
+        ernie = None
     real = image_model
 
     def image_model(fam, build, *a, **k):  # noqa: F811
@@ -261,11 +280,11 @@ def dit_models():
         features=32, tdim=16, txtdim=12, heads=2, kvheads=2, multiplier=2, layers=2, patch=2,
                               channels=16, txtlayers=2, txtheads=2, txtkvheads=2)
     image_model("krea", dm, (16, 1, 8, 8), (6, 2, 12))
-    dm = lambda: ernie.ErnieImageModel(  # noqa: E731
-        hidden_size=32, num_attention_heads=2, num_layers=2, ffn_hidden_size=64,
-                               in_channels=16, out_channels=16, patch_size=1, text_in_dim=12,
-                               rope_axes_dim=(4, 6, 6))
-    image_model("ernie", dm, (16, 8, 8), (6, 12))
+    if ernie is not None:
+        dm = lambda: ernie.ErnieImageModel(  # noqa: E731
+            hidden_size=32, num_attention_heads=2, num_layers=2, ffn_hidden_size=64,
+            in_channels=16, out_channels=16, patch_size=1, text_in_dim=12, rope_axes_dim=(4, 6, 6))
+        image_model("ernie", dm, (16, 8, 8), (6, 12))
     dm = lambda: anima.Anima(  # noqa: E731
         in_channels=16, out_channels=16, patch_spatial=2, patch_temporal=1, model_channels=32,
                      crossattn_emb_channels=12, adaln_lora_dim=8, num_blocks=2, num_heads=2)

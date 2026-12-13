@@ -2,6 +2,8 @@
 
 Reduce repeated model computation during sampling with **TeaCache**, **First-Block Cache** or **DeepCache** for Forge, reForge and Forge Neo.
 
+reForge works both on the older `ldm_patched` builds and on the Gradio 6 builds with the vendored ComfyUI backend (`comfy/`).
+
 Caching can improve generation speed by reusing intermediate results on selected steps. The speed gain and image differences depend on the model, sampler, step count and cache settings; compare results with the uncached baseline before using it for a final image.
 
 ## Quick start
@@ -49,7 +51,7 @@ These are starting points rather than universal settings. Use a fixed prompt and
 
 ## Tests
 
-Run `python tests_speedcache.py forge`, `python tests_speedcache.py reforge` or `python tests_speedcache.py neo` from the extension folder. These tests exercise supported model paths with small random weights and do not require a checkpoint or GPU.
+Run `python tests_speedcache.py forge`, `python tests_speedcache.py reforge` (old `ldm_patched` or new `comfy` reForge) or `python tests_speedcache.py neo` from the extension folder. These tests exercise supported model paths with small random weights and do not require a checkpoint or GPU.
 
 ## Credits and licence
 

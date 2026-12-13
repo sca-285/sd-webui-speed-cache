@@ -1,7 +1,8 @@
 """SD 1.x / SDXL UNet forward with the three cache methods.
 
 The same forward as Forge / Neo (backend/nn/unet.py) and reForge
-(openaimodel.UNetModel._forward): block modifiers, input/output block patches,
+(openaimodel.UNetModel._forward, in ldm_patched on old reForge and in the
+vendored comfy/ on the Gradio 6 reForge): block modifiers, input/output block patches,
 ControlNet, the group-norm wrapper and reForge's video arguments are all kept.
 The host's own helpers (apply_control, timestep_embedding and, on reForge,
 forward_timestep_embed) are taken from the module that defines the model, so
@@ -96,7 +97,8 @@ def make_forward(model, original, session_of, reforge):
             hsp = apply_control(hsp, control, "output")
             for p in patches.get("output_block_patch", []):
                 h, hsp = p(h, hsp, to)
-            h = torch.cat([h, hsp], dim=1)
+            if hsp is not None:   # ComfyUI patches may drop the skip
+                h = torch.cat([h, hsp], dim=1)
             del hsp
             output_shape = hs[-1].shape if len(hs) > 0 else None
             h = modify(h, "before")
@@ -109,6 +111,9 @@ def make_forward(model, original, session_of, reforge):
             if model.middle_block is not None:
                 h = run(model.middle_block, h, emb)
             h = apply_control(h, control, "middle")
+            for p in patches.get("middle_block_after_patch", []):   # ComfyUI (new reForge)
+                h = p({"h": h, "x": x, "emb": emb, "context": context, "y": y,
+                       "timesteps": timesteps, "transformer_options": to})["h"]
             return modify(h, "after")
 
         def finish(h):
