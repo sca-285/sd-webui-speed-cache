@@ -53,7 +53,9 @@ def make_forward(model, original, session_of, reforge):
 
     def forward(x, timesteps=None, context=None, y=None, control=None, transformer_options={}, **kwargs):
         session = session_of(model)
-        if session is None:
+        cou = transformer_options.get("cond_or_uncond")
+        if session is None or not session.claim((tuple(cou) if cou else None, tuple(x.shape)), timesteps,
+                                                transformer_options):
             return original(x, timesteps, context, y, control, transformer_options, **kwargs)
         return _cached(session, x, timesteps, context, y, control, transformer_options, kwargs)
 

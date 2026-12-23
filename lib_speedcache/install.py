@@ -97,8 +97,19 @@ def _outer(dm):
         t = arg(args, kwargs, "timestep", "timesteps", "t")
         if t is None and len(args) > 1:
             t = args[1]
-        _, frac = s.step(t)
         cou = to.get("cond_or_uncond") if isinstance(to, dict) else None
+        x = arg(args, kwargs, "x", "hidden_states", "img")
+        if x is None and args:
+            x = args[0]
+        shape = tuple(x.shape) if hasattr(x, "shape") else None
+        if not s.claim((tuple(cou) if cou else None, shape), t, to):
+            previous = s.call
+            s.call = None       # extra pass: the block wrappers pass through
+            try:
+                return original(*args, **kwargs)
+            finally:
+                s.call = previous
+        _, frac = s.step(t)
         previous = s.call
         s.call = {"cou": tuple(cou) if cou else None, "frac": frac}
         try:

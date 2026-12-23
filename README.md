@@ -49,6 +49,12 @@ These are starting points rather than universal settings. Use a fixed prompt and
 - ControlNet can be used. With DeepCache, controls that act on skipped deep blocks are not applied on cached steps.
 - Cache settings are stored in PNG generation information and can be pasted back. X/Y/Z plot axes include Method, Threshold, Cache interval, Cache depth, Start and End.
 
+## With guidance extensions
+
+PAG, SEG, TPG, SAG and similar guidance call the model a second time in the same step, for the same prompt and image size. Speed Cache only caches the first call per prompt half (cond / uncond) in a step: any repeat call in that step runs the full model and does not touch the cache, so the guidance keeps its effect.
+
+Extension authors can also mark a model call that must never be cached by setting `transformer_options["speed_cache_bypass"] = True` on it (a copy of the options for that call only).
+
 ## Tests
 
 Run `python tests_speedcache.py forge`, `python tests_speedcache.py reforge` (old `ldm_patched` or new `comfy` reForge) or `python tests_speedcache.py neo` from the extension folder. These tests exercise supported model paths with small random weights and do not require a checkpoint or GPU.

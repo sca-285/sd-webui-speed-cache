@@ -58,10 +58,20 @@ def init(model):
     return model.eval()
 
 
+STEP = [0]
+
+
+def run(dm, *a, **k):
+    """One sampling step: the WebUI's step counter moves, then the model is called."""
+    STEP[0] += 1
+    return dm(*a, **k)
+
+
 def activate(dm, fam, method, **kw):
     install._install(dm, fam)
     adapter = dm.__dict__.get("_speed_cache")
-    s = Session(method, fam, coefficients=adapter.coefficients if adapter else None, **kw)
+    s = Session(method, fam, coefficients=adapter.coefficients if adapter else None,
+                progress=lambda: (STEP[0], None), **kw)
     s.model = dm
     install._active = s
     return s
@@ -70,23 +80,23 @@ def activate(dm, fam, method, **kw):
 def check(name, dm, fam, make_inputs, methods, steps=4):
     """make_inputs(step, batch_kind) -> (args, kwargs)."""
     with torch.no_grad():
-        base = [dm(*a, **k).clone() for a, k in (make_inputs(i, "both") for i in range(steps))]
+        base = [run(dm, *a, **k).clone() for a, k in (make_inputs(i, "both") for i in range(steps))]
         install._install(dm, fam)
         install._active = None
-        same = [dm(*a, **k) for a, k in (make_inputs(i, "both") for i in range(steps))]
+        same = [run(dm, *a, **k) for a, k in (make_inputs(i, "both") for i in range(steps))]
         ok(f"{name}: unchanged with no session", all(torch.equal(a, b) for a, b in zip(base, same)))
         for m in methods:
             never = dict(threshold=0.0) if m != DEEPCACHE else dict(interval=1)
             s = activate(dm, fam, m, **never)
-            outs = [dm(*a, **k) for a, k in (make_inputs(i, "both") for i in range(steps))]
+            outs = [run(dm, *a, **k) for a, k in (make_inputs(i, "both") for i in range(steps))]
             err = max(float((a - b).abs().max()) for a, b in zip(base, outs))
             ok(f"{name} {m}: never-cache pass equals the model (max diff {err:.2e})", err < 1e-5 and s.hits == 0)
 
             loose = dict(threshold=10.0) if m != DEEPCACHE else dict(interval=5, depth=1)
             s = activate(dm, fam, m, **loose)
             a, k = make_inputs(0, "both")
-            first = dm(*a, **k).clone()
-            second = dm(*a, **k)
+            first = run(dm, *a, **k).clone()
+            second = run(dm, *a, **k)
             err = float((first - second).abs().max())
             ok(f"{name} {m}: repeat call from cache equals full pass (hits {s.hits}, diff {err:.2e})",
                s.hits == 1 and err < 1e-4)
@@ -94,14 +104,41 @@ def check(name, dm, fam, make_inputs, methods, steps=4):
             s = activate(dm, fam, m, **loose)
             for kind in ("cond", "uncond", "cond", "uncond"):
                 a, k = make_inputs(0, kind)
-                dm(*a, **k)
+                run(dm, *a, **k)
             ok(f"{name} {m}: cond and uncond cached apart (slots {len(s.slots)}, hits {s.hits})",
                len(s.slots) == 2 and s.hits == 2)
 
             s = activate(dm, fam, m, **(dict(threshold=0.5) if m != DEEPCACHE else dict(interval=3, depth=1)))
-            outs = [dm(*a, **k) for a, k in (make_inputs(i, "both") for i in range(steps * 2))]
+            outs = [run(dm, *a, **k) for a, k in (make_inputs(i, "both") for i in range(steps * 2))]
             ok(f"{name} {m}: changing input, some calls cached, finite (hits {s.hits}/{s.calls})",
                0 < s.hits < s.calls and all(torch.isfinite(o).all() for o in outs))
+
+            # An extra pass in the same step (PAG, SEG, ...: same cond, same input and shape)
+            # must run the full model, not come back from the main pass's cache.
+            for cou_kind in ("cond", "both"):
+                s = activate(dm, fam, m, **loose)
+                a, k = make_inputs(0, cou_kind)
+                run(dm, *a, **k)
+                a, k = make_inputs(1, cou_kind)
+                run(dm, *a, **k)
+                a2, k2 = make_inputs(1, cou_kind)
+                hits = s.hits
+                k2["transformer_options"] = dict(k2["transformer_options"], extra="pag")
+                install._active = None
+                want = dm(*a2, **k2).clone()
+                install._active = s
+                got = dm(*a2, **k2)
+                err = float((got - want).abs().max())
+                ok(f"{name} {m}: extra pass in the same step ({cou_kind}) runs the model ({err:.1e}), "
+                   f"not the cache (hits {hits} -> {s.hits})", err < 1e-5 and s.hits == hits)
+
+            s = activate(dm, fam, m, **loose)
+            a, k = make_inputs(0, "cond")
+            run(dm, *a, **k)
+            a, k = make_inputs(0, "cond")
+            k["transformer_options"] = dict(k["transformer_options"], speed_cache_bypass=True)
+            run(dm, *a, **k)
+            ok(f"{name} {m}: speed_cache_bypass call is not cached (hits {s.hits})", s.hits == 0)
         install._active = None
 
 
@@ -180,13 +217,13 @@ for fam, dm, adm in (unet_models() if not os.environ.get("ONLY_DIT") else []):
         base = [dm(*a, **k) for a, k in (with_control(i) for i in range(4))]
         for m in (TEACACHE, FBCACHE, DEEPCACHE):
             activate(dm, fam, m, **(dict(threshold=0.0) if m != DEEPCACHE else dict(interval=1)))
-            outs = [dm(*a, **k) for a, k in (with_control(i) for i in range(4))]
+            outs = [run(dm, *a, **k) for a, k in (with_control(i) for i in range(4))]
             err = max(float((a - b).abs().max()) for a, b in zip(base, outs))
             s = activate(dm, fam, m, **(dict(threshold=10.0) if m != DEEPCACHE else dict(interval=5, depth=2)))
             a, k = with_control(0)
-            first = dm(*a, **k).clone()
+            first = run(dm, *a, **k).clone()
             a, k = with_control(0)
-            second = dm(*a, **k)
+            second = run(dm, *a, **k)
             err2 = float((first - second).abs().max())
             ok(f"{install.host()} {fam} {m} with ControlNet: exact when not caching ({err:.1e}), "
                f"repeat from cache exact ({err2:.1e}, hits {s.hits})", err < 1e-5 and err2 < 1e-4 and s.hits == 1)

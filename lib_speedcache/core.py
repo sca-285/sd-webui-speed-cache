@@ -89,6 +89,10 @@ def rel_l1(a, b):
     return v if v == v else float("inf")
 
 
+# transformer_options key another extension sets on a model call Speed Cache must not cache.
+BYPASS = "speed_cache_bypass"
+
+
 class Slot:
     __slots__ = ("signal", "residual", "accum", "run", "last_full", "deep")
 
@@ -120,6 +124,7 @@ class Session:
         self._fallback_step = -1
         self._fallback_t = None
         self.call = None        # per-call scratch for the DiT block wrappers
+        self._first = {}        # (cond_or_uncond, shape) -> step of its first call
 
     # -------------------------------------------------------------- progress
     def step(self, timestep=None):
@@ -143,6 +148,24 @@ class Session:
         if frac is None:
             return True
         return self.start <= frac <= self.end + 1e-9
+
+    def claim(self, key, timestep=None, transformer_options=None):
+        """True when this model call may use the cache; False for an extra pass.
+
+        Guidance extensions (PAG, SEG, TPG, SAG, ...) call the model again in the
+        same step for the same cond, with the same input and shape. Served from
+        the cache, that pass would return the main pass's result and the
+        guidance would do nothing. So only the first call per
+        (cond_or_uncond, shape) in a step may read or update the cache; any
+        further call runs the full model and leaves the cache untouched, as does
+        a call whose transformer_options carry a true `speed_cache_bypass`."""
+        if isinstance(transformer_options, dict) and transformer_options.get(BYPASS):
+            return False
+        step_idx, _ = self.step(timestep)
+        if self._first.get(key) == step_idx:
+            return False
+        self._first[key] = step_idx
+        return True
 
     def slot(self, key):
         s = self.slots.get(key)
