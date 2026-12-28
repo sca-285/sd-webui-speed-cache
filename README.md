@@ -6,6 +6,8 @@ reForge works both on the older `ldm_patched` builds and on the Gradio 6 builds 
 
 Caching can improve generation speed by reusing intermediate results on selected steps. The speed gain and image differences depend on the model, sampler, step count and cache settings; compare results with the uncached baseline before using it for a final image.
 
+<img src="docs/panel.webp" width="560" alt="The Speed Cache panel with First-Block Cache and the Balanced preset">
+
 ## Quick start
 
 1. Enable **Speed Cache**.
